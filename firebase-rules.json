@@ -1,0 +1,10 @@
+{
+  "rules": {
+    "families": {
+      "$code": {
+        ".read": "$code.length >= 32",
+        ".write": "$code.length >= 32"
+      }
+    }
+  }
+}

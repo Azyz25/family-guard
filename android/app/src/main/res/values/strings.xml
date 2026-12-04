@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">حارس العائلة</string>
+    <string name="service_desc">رقابة أبوية: يعرف التطبيق المفتوح حالياً ليقفل التطبيقات المحظورة أو الجهاز حسب إعدادات ولي الأمر، ويرسل له قائمة التطبيقات ووقت الاستخدام. لا يقرأ محتوى الشاشة.</string>
+</resources>

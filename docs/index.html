@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f766e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://*.firebaseio.com https://*.firebasedatabase.app 'self'">
+<title>حارس العائلة - ولي الأمر</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,sans-serif;background:#f1f5f9;color:#0f172a}
+main{max-width:520px;margin:auto;padding:16px}
+h1{font-size:22px;color:#0f766e}
+h2{font-size:17px;margin:0 0 10px}
+section{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 1px 3px #0001}
+input,button{font:inherit;padding:11px;border-radius:10px;border:1px solid #cbd5e1;width:100%;margin-top:8px}
+input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:#0f766e}
+button{background:#0f766e;color:#fff;border:0;cursor:pointer}
+button.alt{background:#e2e8f0;color:#0f172a}
+#lockBtn{font-size:20px;padding:18px}
+#lockBtn.locked{background:#b91c1c}
+label.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #f1f5f9}
+small{color:#64748b;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+#msg{min-height:1.4em;color:#b91c1c}
+</style>
+</head>
+<body>
+<main>
+<h1>🛡️ حارس العائلة</h1>
+<p id="msg" role="status"></p>
+
+<section id="setup" hidden>
+  <h2>إعداد أول مرة</h2>
+  <small>الصق رابط قاعدة البيانات من Firebase (Realtime Database).</small>
+  <input id="url" dir="ltr" placeholder="https://xxxx-default-rtdb.firebaseio.com">
+  <small>إذا عندك رمز ربط سابق الصقه هنا، وإلا اتركه فاضي.</small>
+  <input id="old" dir="ltr" placeholder="رمز الربط (اختياري)">
+  <button id="start">ابدأ</button>
+</section>
+
+<div id="app" hidden>
+  <section>
+    <h2 id="device">بانتظار جهاز الطفل…</h2>
+    <small id="status"></small>
+    <button id="lockBtn">…</button>
+  </section>
+
+  <section>
+    <h2>الوقت</h2>
+    <label>حد الاستخدام اليومي بالدقائق (0 = بدون حد)
+      <input id="limit" type="number" min="0" max="1440" inputmode="numeric"></label>
+    <label>بداية وقت النوم<input id="bedStart" type="time"></label>
+    <label>نهاية وقت النوم<input id="bedEnd" type="time"></label>
+    <label class="row">قفل إعدادات الجهاز وتثبيت/حذف التطبيقات<input id="blockSettings" type="checkbox"></label>
+    <button id="save">حفظ</button>
+    <button id="noBed" class="alt">إلغاء وقت النوم</button>
+  </section>
+
+  <section>
+    <h2>قفل التطبيقات</h2>
+    <input id="search" placeholder="بحث…">
+    <div id="apps"></div>
+  </section>
+
+  <section>
+    <h2>ربط جهاز الطفل</h2>
+    <small>ثبّت التطبيق على جهاز طفلك ثم الصق فيه رمز الربط. لا تشارك الرمز مع غيرك.</small>
+    <p><a href="family-guard.apk" download>⬇️ تحميل تطبيق الطفل (APK)</a></p>
+    <small id="pair" dir="ltr"></small>
+    <button id="copy" class="alt">نسخ رمز الربط</button>
+    <button id="logout" class="alt">خروج من هذا المتصفح</button>
+  </section>
+</div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
