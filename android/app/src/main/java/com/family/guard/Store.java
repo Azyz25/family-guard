@@ -26,7 +26,11 @@ final class Store {
         get(c).edit().putLong("pauseUntil", System.currentTimeMillis() + minutes * 60000L).apply();
     }
 
-    static boolean paused(Context c) { return System.currentTimeMillis() < get(c).getLong("pauseUntil", 0); }
+    static boolean paused(Context c) { return pauseRemainingMs(c) > 0; }
+
+    static long pauseRemainingMs(Context c) {
+        return Math.max(0, get(c).getLong("pauseUntil", 0) - System.currentTimeMillis());
+    }
 
     /** رمز الربط: https://xxx.firebaseio.com|CODE */
     static boolean savePairing(Context c, String text) {

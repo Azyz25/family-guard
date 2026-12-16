@@ -62,7 +62,14 @@ function renderStatus(s) {
   $('device').textContent = s.device || 'جهاز الطفل';
   const ago = Math.max(0, Math.round((Date.now() - s.lastSeen) / 1000));
   const seen = ago < 60 ? '🟢 متصل الآن' : `⚪ آخر ظهور: ${new Date(s.lastSeen).toLocaleString('ar-SA')}`;
-  $('status').textContent = `${seen} • استخدام اليوم: ${s.usedMin || 0} دقيقة${s.locked ? ' • الشاشة مقفلة' : ''}`;
+  const diag = [
+    s.service === false ? '❌ خدمة الحماية متوقفة' : s.service ? '✅ الخدمة تعمل' : '',
+    s.admin === false ? '❌ مدير الجهاز غير مفعل' : s.admin ? '✅ مدير الجهاز مفعل' : '',
+    s.batteryExempt === false ? '⚠️ غير مستثنى من توفير البطارية' : '',
+    s.paused ? `⏸️ القيود متوقفة مؤقتاً (${Math.ceil((s.pauseRemainingSec || 0) / 60)} دقيقة)` : '',
+    s.lastError ? `آخر خطأ: ${s.lastError}` : ''
+  ].filter(Boolean).join(' • ');
+  $('status').textContent = `${seen} • استخدام اليوم: ${s.usedMin || 0} دقيقة${s.locked ? ' • الشاشة مقفلة' : ''}${diag ? ' • ' + diag : ''}`;
 }
 
 function render(appsToo = true) {

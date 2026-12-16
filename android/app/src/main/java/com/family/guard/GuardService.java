@@ -52,17 +52,25 @@ public class GuardService extends AccessibilityService {
     private long lastTick, lastSync, lastStatus, lastApps;
     private boolean wasLocked;
     private String appsBase = "";
+    private long lastLockAttempt, lastBlockAttempt, lastBlockToast;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            countUsage();
-            long now = SystemClock.elapsedRealtime();
-            if (now - lastSync > 4000 && !syncing) {
-                lastSync = now;
-                sync();
+            try {
+                countUsage();
+                refreshCurrent();
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastSync > 4000 && !syncing) {
+                    lastSync = now;
+                    sync();
+                }
+                enforce();
+            } catch (Exception e) {
+                recordError("tick", e);
+            } finally {
+                handler.removeCallbacks(this);
+                handler.postDelayed(this, 1000);
             }
-            enforce();
-            handler.postDelayed(this, 1000);
         }
     };
 
@@ -74,14 +82,45 @@ public class GuardService extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
-        if (e.getPackageName() == null) return;
-        String pkg = e.getPackageName().toString();
-        String cls = e.getClassName() == null ? "" : e.getClassName().toString();
-        // شريط النظام والنوافذ المنبثقة الصغيرة ما تغيّر التطبيق الحالي
-        if (pkg.equals("com.android.systemui")) return;
-        if (pkg.equals(getPackageName()) && !cls.endsWith("MainActivity")) return;
-        current = pkg;
-        enforce();
+        try {
+            if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+            if (e.getPackageName() == null) return;
+            String pkg = e.getPackageName().toString();
+            String cls = e.getClassName() == null ? "" : e.getClassName().toString();
+            // شريط النظام والنوافذ المنبثقة الصغيرة ما تغيّر التطبيق الحالي
+            if (pkg.equals("com.android.systemui")) return;
+            if (pkg.equals(getPackageName()) && !cls.endsWith("MainActivity")) return;
+            current = pkg;
+            enforce();
+        } catch (Exception ex) {
+            recordError("event", ex);
+        }
+    }
+
+    /** قراءة دورية للنافذة النشطة، حتى لو فاتنا حدث فتح التطبيق. */
+    private void refreshCurrent() {
+        try {
+            android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null || root.getPackageName() == null) return;
+            String pkg = root.getPackageName().toString();
+            root.recycle();
+            if (pkg.equals("com.android.systemui")) return;
+            // طبقة القفل تابعة لنا؛ لا نعتبرها تطبيقاً حالياً ولا نمسح ما تحتها
+            if (pkg.equals(getPackageName()) && overlay != null) return;
+            current = pkg;
+        } catch (Exception e) {
+            recordError("window", e);
+        }
+    }
+
+    private void recordError(String where, Exception e) {
+        try {
+            String msg = where + ": " + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : " " + e.getMessage());
+            if (msg.length() > 160) msg = msg.substring(0, 160);
+            Store.get(this).edit().putString("lastError", msg)
+                    .putLong("lastErrorAt", System.currentTimeMillis()).apply();
+        } catch (Exception ignored) { }
     }
 
     @Override public void onInterrupt() { }
@@ -151,7 +190,12 @@ public class GuardService extends AccessibilityService {
         JSONObject c = config();
         String reason = lockReason(c);
         if (reason != null) {
-            if (!wasLocked) turnScreenOff();
+            long now = SystemClock.elapsedRealtime();
+            // إعادة محاولة دورية: لو فشل أول قفل أو فُعّل مدير الجهاز بعده
+            if (!wasLocked || now - lastLockAttempt > 30000) {
+                lastLockAttempt = now;
+                turnScreenOff();
+            }
             wasLocked = true;
             if (isPhone(current)) hideOverlay();
             else showOverlay(reason);
@@ -160,15 +204,26 @@ public class GuardService extends AccessibilityService {
         wasLocked = false;
         hideOverlay();
         if (!current.isEmpty() && isBlocked(c, current)) {
-            current = "";
-            performGlobalAction(GLOBAL_ACTION_HOME);
-            Toast.makeText(this, "هذا التطبيق مقفل من ولي الأمر", Toast.LENGTH_SHORT).show();
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastBlockAttempt < 1000) return;
+            lastBlockAttempt = now;
+            // لا نمسح current قبل التأكد من مغادرة التطبيق؛ tick يعيد المحاولة
+            boolean went = performGlobalAction(GLOBAL_ACTION_HOME);
+            if (!went) performGlobalAction(GLOBAL_ACTION_BACK);
+            if (now - lastBlockToast > 5000) {
+                lastBlockToast = now;
+                Toast.makeText(this, "هذا التطبيق مقفل من ولي الأمر", Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
     private void turnScreenOff() {
-        DevicePolicyManager d = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
-        if (d.isAdminActive(new ComponentName(this, AdminReceiver.class))) d.lockNow();
+        try {
+            DevicePolicyManager d = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+            if (d != null && d.isAdminActive(new ComponentName(this, AdminReceiver.class))) d.lockNow();
+        } catch (Exception e) {
+            recordError("lockNow", e);
+        }
     }
 
     // ---------- شاشة القفل ----------
@@ -236,8 +291,13 @@ public class GuardService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.OPAQUE);
         if (Build.VERSION.SDK_INT >= 28) p.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        ((WindowManager) getSystemService(WINDOW_SERVICE)).addView(root, p);
-        overlay = root;
+        try {
+            ((WindowManager) getSystemService(WINDOW_SERVICE)).addView(root, p);
+            overlay = root;
+        } catch (Exception e) {
+            overlay = null;
+            recordError("overlay", e);
+        }
     }
 
     private long failUntil;
@@ -270,8 +330,13 @@ public class GuardService extends AccessibilityService {
 
     private void hideOverlay() {
         if (overlay == null) return;
-        ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(overlay);
+        View v = overlay;
         overlay = null;
+        try {
+            ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(v);
+        } catch (Exception e) {
+            recordError("overlayHide", e);
+        }
     }
 
     // ---------- وقت الاستخدام ----------
@@ -305,29 +370,48 @@ public class GuardService extends AccessibilityService {
         final long used = usedSeconds() / 60;
         final boolean locked = overlay != null;
         net.execute(() -> {
+            Exception failure = null;
             try {
                 String body = http("GET", base + "/config.json", null);
                 String value = body.trim().equals("null") ? "{}" : new JSONObject(body).toString();
                 // لو تغيّر الربط أثناء الطلب نتجاهل النتيجة
                 if (base.equals(Store.get(this).getString("base", "")))
                     Store.get(this).edit().putString("config", value).apply();
+                Store.get(this).edit().putLong("lastOk", System.currentTimeMillis())
+                        .remove("lastError").apply();
+                handler.post(this::enforce);
+            } catch (Exception e) {
+                // بدون إنترنت: تبقى آخر إعدادات محفوظة شغالة، لكن نسجل السبب للتشخيص
+                failure = e;
+                recordError("sync", e);
+            }
+            try {
                 if (sendStatus) {
+                    DevicePolicyManager d = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
                     JSONObject s = new JSONObject();
                     s.put("device", Build.MANUFACTURER + " " + Build.MODEL);
                     s.put("usedMin", used);
                     s.put("locked", locked);
+                    s.put("service", true);
+                    s.put("admin", d != null && d.isAdminActive(new ComponentName(this, AdminReceiver.class)));
+                    s.put("paused", Store.paused(this));
+                    s.put("pauseRemainingSec", Store.pauseRemainingMs(this) / 1000);
+                    s.put("batteryExempt", pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()));
+                    s.put("currentApp", current);
+                    String err = Store.get(this).getString("lastError", "");
+                    if (!err.isEmpty()) s.put("lastError", err);
                     s.put("lastSeen", new JSONObject().put(".sv", "timestamp"));
                     http("PUT", base + "/status.json", s.toString());
                     lastStatus = now;
                 }
-                if (sendApps) {
+                if (failure == null && sendApps) {
                     http("PUT", base + "/apps.json", installedApps().toString());
                     lastApps = now;
                     appsBase = base;
                 }
-                Store.get(this).edit().putLong("lastOk", System.currentTimeMillis()).apply();
-            } catch (Exception ignored) {
-                // بدون إنترنت: تبقى آخر إعدادات محفوظة شغالة
+            } catch (Exception e) {
+                recordError("status", e);
             } finally {
                 syncing = false;
             }

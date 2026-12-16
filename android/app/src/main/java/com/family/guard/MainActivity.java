@@ -5,6 +5,9 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
@@ -21,6 +24,19 @@ public class MainActivity extends Activity {
     private LinearLayout box;
     private boolean unlocked;
     private boolean leavingForSetup;
+    private TextView pauseView;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable pauseTick = new Runnable() {
+        @Override public void run() {
+            if (pauseView != null) {
+                long sec = Store.pauseRemainingMs(MainActivity.this) / 1000;
+                pauseView.setText(sec > 0
+                        ? "⏸️ القيود متوقفة مؤقتاً، ترجع بعد " + (sec / 60) + ":" + String.format("%02d", sec % 60)
+                        : "✅ القيود شغالة الآن");
+            }
+            handler.postDelayed(this, 1000);
+        }
+    };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -36,8 +52,17 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // الرجوع من شاشات الإعداد يلغي الإيقاف المؤقت فوراً
+        if (leavingForSetup) Store.pause(this, 0);
         leavingForSetup = false;
         render();
+        handler.removeCallbacks(pauseTick);
+        handler.post(pauseTick);
+    }
+
+    @Override protected void onPause() {
+        handler.removeCallbacks(pauseTick);
+        super.onPause();
     }
 
     @Override protected void onStop() {
@@ -94,12 +119,21 @@ public class MainActivity extends Activity {
         boolean service = enabled != null && enabled.contains(getPackageName() + "/");
         boolean paired = !Store.get(this).getString("base", "").isEmpty();
         long ok = Store.get(this).getLong("lastOk", 0);
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean battery = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        String lastError = Store.get(this).getString("lastError", "");
 
         text("حارس العائلة", 24);
         text((paired ? "✅" : "❌") + " الربط مع ولي الأمر", 16);
         text((service ? "✅" : "❌") + " خدمة الحماية (إمكانية الوصول)", 16);
         text((dpm.isAdminActive(admin) ? "✅" : "❌") + " مدير الجهاز (قفل الشاشة ومنع الحذف)", 16);
+        text((battery ? "✅" : "❌") + " استثناء توفير البطارية", 16);
         text(ok == 0 ? "لم تتم أي مزامنة بعد" : "آخر مزامنة: " + DateFormat.getDateTimeInstance().format(new Date(ok)), 14);
+        if (!lastError.isEmpty()) text("آخر خطأ: " + lastError, 13);
+        pauseView = new TextView(this);
+        pauseView.setTextSize(16);
+        pauseView.setPadding(0, 12, 0, 12);
+        box.addView(pauseView);
 
         text("1) الصق رمز الربط من موقع الأب:", 16);
         EditText code = new EditText(this);
@@ -126,7 +160,18 @@ public class MainActivity extends Activity {
                     .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
                     .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "لقفل الشاشة من ولي الأمر ومنع حذف التطبيق"));
         });
-        text("إذا كان التفعيل رمادياً (أندرويد 13+): معلومات التطبيق ← ⋮ ← السماح بالإعدادات المحظورة.", 13);
+        button("4) استثناء التطبيق من توفير البطارية", () -> {
+            if (battery) { toast("مستثنى أصلاً"); return; }
+            Store.pause(this, 5);
+            leavingForSetup = true;
+            try {
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            }
+        });
+        text("إذا كان التفعيل رمادياً (أندرويد 13+): معلومات التطبيق ← ⋮ ← السماح بالإعدادات المحظورة، ثم ارجع هنا وفعّل خدمة الحماية.", 13);
         button("معلومات التطبيق", () -> {
             Store.pause(this, 5);
             leavingForSetup = true;
@@ -137,10 +182,12 @@ public class MainActivity extends Activity {
         button("إيقاف القيود 15 دقيقة", () -> {
             Store.pause(this, 15);
             toast("القيود متوقفة 15 دقيقة");
+            render();
         });
         button("إرجاع القيود الآن", () -> {
             Store.pause(this, 0);
             toast("رجعت القيود");
+            render();
         });
         button("السماح بحذف التطبيق (إلغاء مدير الجهاز)", () -> {
             if (dpm.isAdminActive(admin)) dpm.removeActiveAdmin(admin);
