@@ -40,6 +40,9 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        KeepAliveService.start(this);
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(48, 48, 48, 48);
@@ -135,15 +138,17 @@ public class MainActivity extends Activity {
         pauseView.setPadding(0, 12, 0, 12);
         box.addView(pauseView);
 
-        text("1) الصق رمز الربط من موقع الأب:", 16);
+        text("1) رابط Firebase ثابت جاهز ومحفوظ، لا تعيد كتابته مع التحديث:", 16);
         EditText code = new EditText(this);
-        code.setHint("https://...firebaseio.com|...");
+        code.setHint("رابط Firebase جاهز، الصق الكود بعده");
+        code.setText(Store.pairingText(this));
         code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         code.setTextDirection(View.TEXT_DIRECTION_LTR);
         box.addView(code);
         button("ربط الجهاز", () -> {
             if (Store.savePairing(this, code.getText().toString())) {
-                toast("تم الحفظ");
+                KeepAliveService.start(this);
+                toast("تم الحفظ، والبيانات محفوظة عبر التحديثات");
                 render();
             } else toast("رمز الربط غير صحيح");
         });

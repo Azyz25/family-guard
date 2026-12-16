@@ -43,6 +43,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class GuardService extends AccessibilityService {
+    private static GuardService instance;
+    static void poke() { GuardService g = instance; if (g != null) g.handler.post(() -> { g.sync(); g.enforce(); }); }
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExecutorService net;
     private volatile boolean syncing;
@@ -75,7 +77,9 @@ public class GuardService extends AccessibilityService {
     };
 
     @Override protected void onServiceConnected() {
-        net = Executors.newSingleThreadExecutor();
+        instance = this;
+        KeepAliveService.start(this);
+        if (net == null || net.isShutdown()) net = Executors.newSingleThreadExecutor();
         lastTick = SystemClock.elapsedRealtime();
         handler.removeCallbacks(tick);
         handler.post(tick);
@@ -126,6 +130,7 @@ public class GuardService extends AccessibilityService {
     @Override public void onInterrupt() { }
 
     @Override public boolean onUnbind(Intent intent) {
+        if (instance == this) instance = null;
         handler.removeCallbacks(tick);
         hideOverlay();
         if (net != null) net.shutdown();
@@ -362,13 +367,15 @@ public class GuardService extends AccessibilityService {
 
     private void sync() {
         final String base = Store.get(this).getString("base", "");
-        if (base.isEmpty()) return;
+        if (base.isEmpty() || syncing) return;
+        if (net == null || net.isShutdown()) net = Executors.newSingleThreadExecutor();
         syncing = true;
         final long now = SystemClock.elapsedRealtime();
         final boolean sendStatus = lastStatus == 0 || now - lastStatus > 20000;
         final boolean sendApps = lastApps == 0 || !base.equals(appsBase) || now - lastApps > 3600000;
         final long used = usedSeconds() / 60;
         final boolean locked = overlay != null;
+        try {
         net.execute(() -> {
             Exception failure = null;
             try {
@@ -394,6 +401,8 @@ public class GuardService extends AccessibilityService {
                     s.put("usedMin", used);
                     s.put("locked", locked);
                     s.put("service", true);
+                    s.put("keepAlive", System.currentTimeMillis() - Store.get(this).getLong("keepAliveAt", 0) < 90000);
+                    s.put("version", "1.2");
                     s.put("admin", d != null && d.isAdminActive(new ComponentName(this, AdminReceiver.class)));
                     s.put("paused", Store.paused(this));
                     s.put("pauseRemainingSec", Store.pauseRemainingMs(this) / 1000);
@@ -416,6 +425,10 @@ public class GuardService extends AccessibilityService {
                 syncing = false;
             }
         });
+        } catch (Exception e) {
+            syncing = false;
+            recordError("syncStart", e);
+        }
     }
 
     private JSONArray installedApps() throws Exception {
@@ -434,8 +447,8 @@ public class GuardService extends AccessibilityService {
 
     private static String http(String method, String url, String body) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(8000);
+        c.setConnectTimeout(5000);
+        c.setReadTimeout(5000);
         c.setRequestMethod(method);
         try {
             if (body != null) {
